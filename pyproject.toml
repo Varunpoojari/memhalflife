@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "memhalflife"
-version = "0.1.0"
+version = "0.2.0"
 description = "Quantify how long fileless / living-off-the-land attack evidence survives in memory, on-prem and in the cloud."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,7 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest"]
 yara = ["yara-python"]
+lab = ["boto3"]
 
 [project.scripts]
 memhalflife = "memhalflife.cli:main"

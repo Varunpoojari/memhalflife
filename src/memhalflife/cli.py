@@ -97,6 +97,69 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_latency_drill(args) -> int:
+    from .latency import drill
+
+    print(f"Timing drill for profile '{args.profile}' -> {args.csv}")
+    minutes = drill(args.csv, args.profile, args.note or "")
+    print(f"recorded {minutes:.2f} min")
+    return 0
+
+
+def cmd_latency_fit(args) -> int:
+    from .latency import fit, read_samples
+
+    samples = read_samples(args.csv, args.profile)
+    if not samples:
+        raise SystemExit(f"no samples in {args.csv}" + (f" for {args.profile}" if args.profile else ""))
+    for pid, vals in samples.items():
+        if len(vals) < 10:
+            print(f"# warning: {pid} has only {len(vals)} samples; aim for 10+", file=sys.stderr)
+        print(fit(pid, vals).toml())
+    return 0
+
+
+def _lab(args):
+    from .lab import Lab, LabError, load_config, make_driver
+
+    try:
+        cfg = load_config(args.config)
+        driver = None if getattr(args, "dry_run", False) else make_driver(cfg)
+        return Lab(cfg, driver, _find_dir(args.scenarios, "scenarios")), cfg, LabError
+    except LabError as exc:
+        raise SystemExit(f"lab error: {exc}")
+
+
+def cmd_lab_cmd(args) -> int:
+    lab, cfg, LabError = _lab(args)
+    if args.name not in cfg.commands:
+        raise SystemExit(f"config has no [commands] {args.name}; available: {', '.join(cfg.commands)}")
+    from .lab import render
+
+    try:
+        out = lab.driver.run(render(cfg.commands[args.name], lab._values()), args.timeout)
+    except LabError as exc:
+        raise SystemExit(f"{args.name} failed: {exc}")
+    print(out.strip() or "(no output)")
+    return 0
+
+
+def cmd_lab_run(args) -> int:
+    lab, cfg, LabError = _lab(args)
+    if args.dry_run:
+        print("\n".join(lab.plan()))
+        return 0
+    if args.reps:
+        cfg.reps = args.reps
+    try:
+        lab.run(start_rep=args.start_rep, include_controls=not args.no_controls,
+                include_attacks=not args.controls_only)
+    except LabError as exc:
+        raise SystemExit(f"lab error: {exc}")
+    print(f"done -> {cfg.dataset}/ (controls: {cfg.control_dataset}/); next: memhalflife report --dataset {cfg.dataset}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="memhalflife", description=__doc__)
     ap.add_argument("--version", action="version", version=__version__)
@@ -135,6 +198,34 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--boots", type=int, default=2000)
     p.add_argument("--unweighted", action="store_true", help="use v1 Y/P/N average instead of weighted DCS v2")
     p.set_defaults(fn=cmd_report)
+
+    p = sub.add_parser("latency", help="record and fit measured acquisition latency")
+    lsub = p.add_subparsers(dest="lcmd", required=True)
+    q = lsub.add_parser("drill", help="stopwatch for a human acquisition runbook")
+    q.add_argument("--csv", default="profiles/latency_samples.csv")
+    q.add_argument("--profile", required=True, help="e.g. onprem_endpoint_agent")
+    q.add_argument("--note")
+    q.set_defaults(fn=cmd_latency_drill)
+    q = lsub.add_parser("fit", help="median/p95 from samples -> [profile] TOML block (assumed = false)")
+    q.add_argument("--csv", default="profiles/latency_samples.csv")
+    q.add_argument("--profile", help="only this profile (default: all)")
+    q.set_defaults(fn=cmd_latency_fit)
+
+    p = sub.add_parser("lab", help="run a scenario in a lab VM end to end (see docs/LAB_SETUP.md)")
+    lsub = p.add_subparsers(dest="lcmd", required=True)
+    q = lsub.add_parser("cmd", help="run one named command from the config on the VM (e.g. setup, check)")
+    q.add_argument("name", help="key under [commands], e.g. setup or check")
+    q.add_argument("--config", required=True)
+    q.add_argument("--timeout", type=int, default=900)
+    q.set_defaults(fn=cmd_lab_cmd)
+    q = lsub.add_parser("run", help="reset, trigger, image at every timepoint, analyse")
+    q.add_argument("--config", required=True)
+    q.add_argument("--reps", type=int, help="override reps in the config")
+    q.add_argument("--start-rep", type=int, default=1, help="resume from this attack rep")
+    q.add_argument("--no-controls", action="store_true", help="skip control (no-attack) reps")
+    q.add_argument("--controls-only", action="store_true", help="run only the control reps")
+    q.add_argument("--dry-run", action="store_true", help="print the schedule and rendered commands")
+    q.set_defaults(fn=cmd_lab_run)
 
     args = ap.parse_args(argv)
     return args.fn(args)
