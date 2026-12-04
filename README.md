@@ -7,10 +7,10 @@ into a number per technique: it scores Volatility 3 output at fixed times after 
 decay curves with bootstrap confidence intervals, and combines them with your measured
 acquisition latency to say **how much evidence you should expect to recover**.
 
-> **Status: v0.1 — tooling complete, real lab data pending.**
-> Any report built from `memhalflife synth` is **synthetic** and flagged as such. The scenario
-> library, scoring and statistics are tested; the research results come when you run the lab
-> (see [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
+> **Status: v0.2 — lab orchestrator ready, first real data (S01) being collected.**
+> Any report built from `memhalflife synth` is **synthetic** and flagged as such. Real data comes
+> from `memhalflife lab run` (see [docs/LAB_SETUP.md](docs/LAB_SETUP.md) and
+> [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
 
 ## What's new compared with earlier manual workflows
 
@@ -28,7 +28,7 @@ acquisition latency to say **how much evidence you should expect to recover**.
 
 ```bash
 pip install -e ".[dev,yara]"
-pytest                                   # 41 tests
+pytest                                   # 54 tests
 
 memhalflife scenarios                    # list the 9 shipped scenarios
 memhalflife synth --out demo --reps 10   # SYNTHETIC dataset to exercise the pipeline
@@ -44,6 +44,24 @@ memhalflife analyse --image s01_run3_t5.raw --dataset runs \
     --analyst "V. Poojari" --acq-tool "WinPmem 4.0"
 memhalflife report --dataset runs --out results
 ```
+
+## Collecting real data
+
+`memhalflife lab run` drives a lab VM through every replicate: reset, attack, image at each
+timepoint, hash check on both ends, custody log, then Volatility 3 analysis. Control reps (same
+pipeline, no attack) measure how much the tooling itself contributes.
+
+```bash
+pip install -e ".[lab]" volatility3
+memhalflife lab run --config lab/configs/s01_aws.toml --dry-run   # show the plan
+memhalflife lab run --config lab/configs/s01_aws.toml             # EC2 + SSM + S3
+memhalflife latency fit                                           # measured SLA profile
+```
+
+Drivers: `aws-ssm` (EC2 Windows/Linux over SSM Run Command, images via S3) and `manual` (any
+hypervisor; it prints each step and you run it). Every acquisition's duration is logged, so the
+lab also measures a real cloud acquisition-latency profile. `memhalflife latency drill` times a
+human runbook for the same purpose.
 
 ## Scenarios
 
@@ -65,16 +83,19 @@ Add your own by dropping a TOML file in `scenarios/` — see any shipped file fo
 
 ```
 scenarios/   declarative technique definitions (artefacts, weights, regex conditions)
-profiles/    acquisition-latency profiles (placeholders — measure your own)
+profiles/    acquisition-latency profiles (placeholders until `latency fit` replaces them)
+lab/         orchestrator configs, harmless S01 stage payload, payload server, AWS IAM policies
 rules/yara/  8 detection rules, positive + benign-tested
-src/memhalflife/  extract · scoring · survival · sla · runner · report · cli
-docs/        METHODOLOGY · CLOUD_ACQUISITION · ATTRIBUTION
+src/memhalflife/  extract · scoring · survival · sla · runner · report · lab · latency · cli
+docs/        LAB_SETUP · METHODOLOGY · CLOUD_ACQUISITION · ATTRIBUTION
 ```
 
 ## Safety and scope
 
-Defensive research tool. It *reads* memory images and never generates or runs attack payloads.
-Scenario notes point to Atomic Red Team tests and require an isolated lab with harmless test
-programs. Do not run attack simulations on systems you do not own.
+Defensive research tool. The analysis side only *reads* memory images. The lab orchestrator
+runs one thing on the victim VM: a technique *trigger* whose stage is harmless (S01's stage just
+writes a marker file, see `lab/payloads/stage.ps1`), inside an isolated network with no internet
+access. It ships no malware and no attack tooling.
+Do not run attack simulations on systems you do not own.
 
 MIT licensed.

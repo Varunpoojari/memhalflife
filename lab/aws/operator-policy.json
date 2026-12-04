@@ -1,0 +1,28 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DriveLabInstances",
+      "Effect": "Allow",
+      "Action": ["ssm:SendCommand", "ec2:RebootInstances"],
+      "Resource": [
+        "arn:aws:ec2:eu-west-1:ACCOUNT_ID:instance/i-REPLACE_WINDOWS",
+        "arn:aws:ec2:eu-west-1:ACCOUNT_ID:instance/i-REPLACE_LINUX",
+        "arn:aws:ssm:eu-west-1::document/AWS-RunPowerShellScript",
+        "arn:aws:ssm:eu-west-1::document/AWS-RunShellScript"
+      ]
+    },
+    {
+      "Sid": "ReadCommandResults",
+      "Effect": "Allow",
+      "Action": ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ImagesAndTools",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::REPLACE_ME-memhalflife-images/*"
+    }
+  ]
+}
