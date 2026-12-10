@@ -103,6 +103,10 @@ def run_plugin(
     import time
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Drop output from an earlier run of this slot. If this run fails, a stale
+    # JSON file would otherwise be scored as evidence from the current image.
+    for suffix in ("json", "error.txt"):
+        (out_dir / f"{plugin}.{suffix}").unlink(missing_ok=True)
     start = time.monotonic()
     try:
         proc = subprocess.run(
