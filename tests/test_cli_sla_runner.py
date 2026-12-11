@@ -4,7 +4,7 @@ import pytest
 
 from memhalflife import cli
 from memhalflife.dataset import collect_records
-from memhalflife.report import build_summaries
+from memhalflife.report import build_summaries, render_html, render_markdown
 from memhalflife.runner import analyse_image, build_command, custody_record, sha256_file
 from memhalflife.sla import LatencyProfile, load_profiles, simulate
 from memhalflife.survival import Curve
@@ -76,3 +76,18 @@ def test_summaries_cover_all_scenarios(synth_dir, scenarios):
     recs = collect_records(synth_dir, scenarios)
     sums = build_summaries(recs, scenarios, boots=50)
     assert {s.scenario.id for s in sums} == set(scenarios)
+
+
+def test_reports_flag_latency_beyond_the_observed_window():
+    curve = Curve("S01", [0.0, 10.0], [1.0, 0.9], [1.0, 0.9], [1.0, 0.9], 1)
+    slow = LatencyProfile("slow", "", 60.0, 240.0)
+    fast = LatencyProfile("fast", "", 0.5, 1.0)
+    beyond = simulate(curve, slow)
+    within = simulate(curve, fast)
+    for render in (render_markdown, render_html):
+        flagged = render([], [beyond], {"slow": slow}, False, True)
+        assert "beyond window" in flagged
+        assert "may be overstated" in flagged
+        clean = render([], [within], {"fast": fast}, False, True)
+        assert "beyond window" not in clean
+        assert "may be overstated" not in clean

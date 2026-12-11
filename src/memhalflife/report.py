@@ -160,6 +160,26 @@ def decay_svg(summaries: list[ScenarioSummary], cols: int = 3) -> str:
 
 
 # ---------------------------------------------------------------- Markdown / HTML
+def _sla_cell(r: SlaResult) -> tuple[str, str]:
+    """(value, qualifier) for one SLA cell. The qualifier is plain text."""
+    detail = f"P≥{r.threshold:.0%}: {r.p_retain_ge_threshold:.0%}"
+    if r.extrapolated_share >= 0.005:
+        detail += f"; {r.extrapolated_share:.0%} beyond window"
+    return f"{r.expected_retention:.0%}", detail
+
+
+# The decay curve is held at its last observed value past the final timepoint, so
+# evidence that would have kept decaying is counted as still present.
+EXTRAPOLATION_NOTE = (
+    "\"Beyond window\" is the share of latency draws later than the last imaged timepoint. "
+    "Those draws reuse the last observed value, so expected recovery may be overstated."
+)
+
+
+def _has_extrapolation(sla: list[SlaResult]) -> bool:
+    return any(r.extrapolated_share >= 0.005 for r in sla)
+
+
 def _banner(synthetic: bool) -> str:
     return (
         "**SYNTHETIC DATA — pipeline demonstration only. These numbers are not research findings.**\n\n"
@@ -191,6 +211,8 @@ def render_markdown(
         assumed = [p.id for p in profiles.values() if p.assumed]
         if assumed:
             L.append("> Latency profiles marked *assumed* are illustrative placeholders; replace with measured values.\n")
+        if _has_extrapolation(sla):
+            L.append(f"> {EXTRAPOLATION_NOTE}\n")
         names = sorted({r.profile for r in sla})
         L.append("| Scenario | " + " | ".join(names) + " |")
         L.append("|---|" + "---|" * len(names))
@@ -199,8 +221,11 @@ def render_markdown(
             cells = []
             for n in names:
                 r = by.get((s.scenario.id, n))
-                cells.append("–" if r is None or math.isnan(r.expected_retention)
-                             else f"{r.expected_retention:.0%} (P≥{r.threshold:.0%}: {r.p_retain_ge_threshold:.0%})")
+                if r is None or math.isnan(r.expected_retention):
+                    cells.append("–")
+                else:
+                    value, detail = _sla_cell(r)
+                    cells.append(f"{value} ({detail})")
             L.append(f"| {s.scenario.id} | " + " | ".join(cells) + " |")
     return "\n".join(L) + "\n"
 
@@ -230,14 +255,18 @@ def render_html(
             cells = ""
             for n in names:
                 r = by.get((s.scenario.id, n))
-                cells += "<td>–</td>" if r is None or math.isnan(r.expected_retention) else (
-                    f"<td>{r.expected_retention:.0%} <small>(P≥{r.threshold:.0%}: {r.p_retain_ge_threshold:.0%})</small></td>"
-                )
+                if r is None or math.isnan(r.expected_retention):
+                    cells += "<td>–</td>"
+                else:
+                    value, detail = _sla_cell(r)
+                    cells += f"<td>{value} <small>({esc(detail)})</small></td>"
             body += f"<tr><td>{esc(s.scenario.id)}</td>{cells}</tr>"
         note = (
             "<p class='note'>Latency profiles flagged <em>assumed</em> are illustrative placeholders — "
             "replace with measured values.</p>" if any(p.assumed for p in profiles.values()) else ""
         )
+        if _has_extrapolation(sla):
+            note += f"<p class='note'>{esc(EXTRAPOLATION_NOTE)}</p>"
         sla_html = (
             f"<h2>Expected evidence recovered by acquisition latency</h2>{note}"
             f"<table><thead><tr><th>Scenario</th>{head}</tr></thead><tbody>{body}</tbody></table>"
