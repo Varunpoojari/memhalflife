@@ -75,8 +75,9 @@ of scope; results are per OS build, tool version and Volatility version.
 
 Acquisition latency (decision → image complete) is lognormal with median *m* and 95th
 percentile *p95*. For each draw, retention = `DCS(latency) / DCS(0)` (curve interpolated,
-clamped at the last timepoint; the share of draws beyond the observed window is reported as
-`extrapolated_share`). Output: expected retention and `P(retention ≥ threshold)`.
+clamped at the last timepoint; the share of draws beyond the observed window is shown in
+the report, because those draws can only overstate what is left of decaying evidence).
+Output: expected retention and `P(retention ≥ threshold)`.
 
 Shipped profiles are **placeholders** (`assumed = true`). Measure your own: time your runbook
 end to end at least 10 times and put the median and p95 in `profiles/latency.toml`.
