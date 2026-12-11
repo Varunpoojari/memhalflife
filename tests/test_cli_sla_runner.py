@@ -4,10 +4,16 @@ import pytest
 
 from memhalflife import cli
 from memhalflife.dataset import collect_records
-from memhalflife.report import build_summaries, render_html, render_markdown
+from memhalflife.models import Scenario
+from memhalflife.report import (
+    ScenarioSummary,
+    build_summaries,
+    render_html,
+    render_markdown,
+)
 from memhalflife.runner import analyse_image, build_command, custody_record, sha256_file
 from memhalflife.sla import LatencyProfile, load_profiles, simulate
-from memhalflife.survival import Curve
+from memhalflife.survival import Curve, HalfLife, HalfLifeCI
 
 
 def test_latency_profile_lognormal_params():
@@ -84,10 +90,13 @@ def test_reports_flag_latency_beyond_the_observed_window():
     fast = LatencyProfile("fast", "", 0.5, 1.0)
     beyond = simulate(curve, slow)
     within = simulate(curve, fast)
+    scenario = Scenario("S01", "cradle", "T1059.001", "execution", "windows", "onprem", (0.0, 10.0), ())
+    half = HalfLifeCI(HalfLife(None, True, 10.0), None, None, 0.0)
+    summaries = [ScenarioSummary(scenario, curve, half, half, "Stable", 0.0)]
     for render in (render_markdown, render_html):
-        flagged = render([], [beyond], {"slow": slow}, False, True)
+        flagged = render(summaries, [beyond], {"slow": slow}, False, True)
         assert "beyond window" in flagged
         assert "may be overstated" in flagged
-        clean = render([], [within], {"fast": fast}, False, True)
+        clean = render(summaries, [within], {"fast": fast}, False, True)
         assert "beyond window" not in clean
         assert "may be overstated" not in clean
