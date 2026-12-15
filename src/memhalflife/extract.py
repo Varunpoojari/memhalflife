@@ -19,14 +19,16 @@ from .models import ArtefactResult, ArtefactSpec, Scenario
 
 def flatten_rows(rows: Any) -> list[dict]:
     out: list[dict] = []
-    stack = list(rows) if isinstance(rows, list) else [rows]
+    # Pre-order walk. The stack is kept reversed so each pop is O(1): handle and
+    # DLL listings can run to tens of thousands of rows per image.
+    stack = list(rows)[::-1] if isinstance(rows, list) else [rows]
     while stack:
-        row = stack.pop(0)
+        row = stack.pop()
         if not isinstance(row, dict):
             continue
         children = row.get("__children") or []
         out.append({k: v for k, v in row.items() if k != "__children"})
-        stack = list(children) + stack
+        stack.extend(list(children)[::-1])
     return out
 
 

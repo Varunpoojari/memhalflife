@@ -56,6 +56,14 @@ def test_flatten_children():
     assert [r["PID"] for r in flatten_rows(rows)] == [1, 2, 3, 4]
 
 
+def test_flatten_keeps_sibling_order_between_subtrees():
+    rows = [
+        {"PID": 1, "__children": [{"PID": 2, "__children": [{"PID": 3}]}, {"PID": 4}]},
+        {"PID": 5, "__children": [{"PID": 6}, {"PID": 7}]},
+    ]
+    assert [r["PID"] for r in flatten_rows(rows)] == [1, 2, 3, 4, 5, 6, 7]
+
+
 def test_evaluate_statuses():
     s = spec(match={"Args": "foo", "Process": "^x"}, partial={"Args": "foo"})
     assert evaluate_artefact(s, [{"Args": "foo", "Process": "x.exe"}]) == "Y"
