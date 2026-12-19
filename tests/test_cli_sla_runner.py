@@ -8,12 +8,14 @@ from memhalflife.models import Scenario
 from memhalflife.report import (
     ScenarioSummary,
     build_summaries,
+    fmt_hl,
     render_html,
     render_markdown,
+    run_sla,
 )
 from memhalflife.runner import analyse_image, build_command, custody_record, sha256_file
 from memhalflife.sla import LatencyProfile, load_profiles, simulate
-from memhalflife.survival import Curve, HalfLife, HalfLifeCI
+from memhalflife.survival import Curve, HalfLife, HalfLifeCI, halflife_with_ci
 
 
 def test_latency_profile_lognormal_params():
@@ -100,3 +102,36 @@ def test_reports_flag_latency_beyond_the_observed_window():
         clean = render(summaries, [within], {"fast": fast}, False, True)
         assert "beyond window" not in clean
         assert "may be overstated" not in clean
+
+
+def test_missing_baseline_is_not_replaced_by_a_later_image(scenarios):
+    # All evidence is at 40% by the first usable image, then stays there. Measured
+    # from T+5 that would read as "Stable" with every bit of evidence retained.
+    sc = scenarios["S01"]
+    art = sc.artefacts[0]
+    recs = [
+        {"scenario": "S01", "rep": rep, "t": t, "artefact": art.id, "category": art.category,
+         "weight": art.weight, "status": "NA" if t == 0 else ("Y" if rep < 2 else "N")}
+        for rep in range(5) for t in (0.0, 5.0, 15.0)
+    ]
+    summaries = build_summaries(recs, {"S01": sc}, boots=50)
+    profiles = {"p": LatencyProfile("p", "", 5.0, 10.0)}
+
+    assert summaries[0].pattern == "No baseline"
+    assert fmt_hl(summaries[0].half) == fmt_hl(summaries[0].budget80) == "n/a"
+    assert run_sla(summaries, profiles) == []
+    for render in (render_markdown, render_html):
+        assert "not measured → 40%" in render(summaries, [], profiles, False, True)
+
+
+def test_resamples_without_a_baseline_are_skipped():
+    # Only run 0 has a T+0 image. Resamples that draw it give at most 7.5 minutes
+    # (run 0 once, the others twice). Those that miss it would give 10, from T+5.
+    recs = [
+        {"scenario": "X", "rep": rep, "t": t, "artefact": "a", "category": "c", "weight": 1, "status": status}
+        for rep, t, status in [(0, 0, "Y"), (0, 5, "N"), (0, 15, "N"),
+                               (1, 5, "Y"), (1, 15, "N"), (2, 5, "Y"), (2, 15, "N")]
+    ]
+    half = halflife_with_ci(recs, "X", boots=500)
+    assert half.point.value == pytest.approx(7.5)
+    assert half.hi == pytest.approx(7.5)

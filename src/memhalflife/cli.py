@@ -92,6 +92,10 @@ def cmd_report(args) -> int:
     print(f"{len(records)} artefact observations, {len(summaries)} scenarios -> {out}/")
     if unjudged:
         print(f"warning: {unjudged} observations could not be judged (missing plugin output)", file=sys.stderr)
+    no_baseline = [s.scenario.id for s in summaries if not s.has_baseline]
+    if no_baseline:
+        print(f"warning: no usable T+0 image for {', '.join(no_baseline)}; half-life and expected "
+              "recovery are not reported for them", file=sys.stderr)
     if synthetic:
         print("note: dataset is SYNTHETIC; report carries a banner")
     return 0

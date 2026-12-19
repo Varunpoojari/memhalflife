@@ -12,6 +12,7 @@ from .models import Scenario
 from .sla import LatencyProfile, SlaResult, simulate
 from .survival import (
     Curve,
+    HalfLife,
     HalfLifeCI,
     artefact_survival,
     classify_pattern,
@@ -30,6 +31,18 @@ class ScenarioSummary:
     pattern: str
     na_share: float
 
+    @property
+    def has_baseline(self) -> bool:
+        """Whether the scenario's first timepoint could be scored.
+
+        Half-life, pattern and expected retention are all relative to it. Falling
+        back to a later image would hide whatever was lost before that image.
+        """
+        return self.curve.ts[0] == self.scenario.timepoints[0]
+
+
+NO_BASELINE = "No baseline"
+
 
 def build_summaries(
     records: list[dict],
@@ -45,13 +58,21 @@ def build_summaries(
         curve = curve_with_ci(records, sid, weighted, boots)
         if not curve.ts:
             continue
-        half = halflife_with_ci(records, sid, 0.5, weighted, boots)
-        b80 = halflife_with_ci(records, sid, 0.8, weighted, boots)
         na = sum(r["status"] == "NA" for r in recs) / len(recs)
-        out.append(
-            ScenarioSummary(sc, curve, half, b80, classify_pattern(curve.ts, curve.mean, sc.reboot_at), na)
-        )
+        undefined = HalfLifeCI(HalfLife(None, False, curve.ts[-1]), None, None, 0.0)
+        summary = ScenarioSummary(sc, curve, undefined, undefined, NO_BASELINE, na)
+        if summary.has_baseline:
+            summary.half = halflife_with_ci(records, sid, 0.5, weighted, boots)
+            summary.budget80 = halflife_with_ci(records, sid, 0.8, weighted, boots)
+            summary.pattern = classify_pattern(curve.ts, curve.mean, sc.reboot_at)
+        out.append(summary)
     return out
+
+
+def _fmt_change(s: ScenarioSummary) -> str:
+    """DCS at the baseline and at the last timepoint."""
+    first = f"{s.curve.mean[0]:.0%}" if s.has_baseline else "not measured"
+    return f"{first} → {s.curve.mean[-1]:.0%}"
 
 
 def fmt_hl(h: HalfLifeCI) -> str:
@@ -107,6 +128,8 @@ def write_csvs(out: Path, records: list[dict], summaries: list[ScenarioSummary])
                     continue
                 ts, ys = surv[a.id]
                 hl = time_to_fraction(ts, ys, 0.5)
+                if ts[0] != s.scenario.timepoints[0]:
+                    hl = HalfLife(None, False, ts[-1])
                 w.writerow([s.scenario.id, a.id, a.category, a.weight,
                             "" if hl.value is None else f"{hl.value:.2f}", hl.censored])
 
@@ -204,7 +227,7 @@ def render_markdown(
     for s in summaries:
         L.append(
             f"| {s.scenario.id} {s.scenario.name} | {s.scenario.technique} | {s.scenario.platform} | {s.pattern} | "
-            f"{s.curve.mean[0]:.0%} → {s.curve.mean[-1]:.0%} | {fmt_hl(s.half)} | {fmt_hl(s.budget80)} | {s.curve.n_runs} |"
+            f"{_fmt_change(s)} | {fmt_hl(s.half)} | {fmt_hl(s.budget80)} | {s.curve.n_runs} |"
         )
     if sla:
         L.append("\n## Expected evidence recovered, by acquisition-latency profile\n")
@@ -241,7 +264,7 @@ def render_html(
     rows = "".join(
         f"<tr><td>{esc(s.scenario.id)} {esc(s.scenario.name)}</td><td>{esc(s.scenario.technique)}</td>"
         f"<td>{esc(s.scenario.platform)}</td><td>{esc(s.pattern)}</td>"
-        f"<td>{s.curve.mean[0]:.0%} → {s.curve.mean[-1]:.0%}</td><td>{esc(fmt_hl(s.half))}</td>"
+        f"<td>{esc(_fmt_change(s))}</td><td>{esc(fmt_hl(s.half))}</td>"
         f"<td>{esc(fmt_hl(s.budget80))}</td><td>{s.curve.n_runs}</td></tr>"
         for s in summaries
     )
@@ -299,4 +322,8 @@ th,td{{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-ali
 def run_sla(
     summaries: list[ScenarioSummary], profiles: dict[str, LatencyProfile], threshold: float = 0.8
 ) -> list[SlaResult]:
-    return [simulate(s.curve, p, threshold) for s in summaries for p in profiles.values()]
+    return [
+        simulate(s.curve, p, threshold)
+        for s in summaries if s.has_baseline
+        for p in profiles.values()
+    ]

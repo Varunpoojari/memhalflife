@@ -59,7 +59,9 @@ Weights are a judgement; report sensitivity by running both.
 - **Half-life:** first time the mean curve falls to 50% of its T+0 value, by linear
   interpolation between timepoints. If it never does, the estimate is **right-censored**
   (reported as `>last timepoint`), not fabricated. CI upper bounds may be `∞` when some
-  resamples are censored.
+  resamples are censored. If no T+0 image could be scored, the scenario is reported as
+  "No baseline" without a half-life, pattern or expected recovery: measuring from a later
+  image would hide what was lost before it.
 - **Capture window:** same estimator at 80% retention ("capture within X min to keep 80%").
 - **Pattern class:** Stable (≥80% retained), Cliff-edge (one drop ≥60% of initial and ≤15%
   retained), Reboot-stable (post-reboot ≥80% of pre-reboot), Low-footprint, else Gradual.

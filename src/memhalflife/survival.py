@@ -162,6 +162,8 @@ def halflife_with_ci(
             if xs:
                 bts.append(t)
                 bys.append(sum(xs) / len(xs))
+        if bts[:1] != ts[:1]:
+            continue  # no drawn run has the baseline, so retention is undefined
         hl = time_to_fraction(bts, bys, fraction)
         if hl.value is None and hl.censored:
             censored += 1
