@@ -164,6 +164,48 @@ def cmd_lab_run(args) -> int:
     return 0
 
 
+def cmd_ai_recover(args) -> int:
+    try:
+        from .aimem.examine import check_log, influences
+        from .aimem.model import Model, ModelError
+        from .aimem.recover import Recoverer, RecoveryError, load_image
+    except ImportError as exc:
+        raise SystemExit(f"{exc}; install with: pip install 'memhalflife[ai]'")
+    print(f"sha256 {sha256_file(args.image)}  {args.image}")
+    try:
+        model = Model.load(args.model)
+        rec = Recoverer(load_image(args.image), model)
+        shards = rec.carve()
+        rec.locate_cache(model.tokenize_opening(args.opening.encode().decode("unicode_escape")), shards)
+    except (ModelError, RecoveryError) as exc:
+        raise SystemExit(f"recovery failed: {exc}")
+    result = rec.recover()
+    contested = [i for i, f in enumerate(result.findings) if f.contradicts]
+    print(f"{len(shards)} self-identifying shards; cache at {rec.base:#x}, block stride {rec.stride} bytes")
+    print(f"{len(result.ids)} tokens recovered; stopped: {result.stopped}")
+    print(f"tokens with contradicting shards: {contested or 'none'}\n\n{result.text}\n")
+    code = 0
+    if args.log:
+        found = check_log(rec, result, Path(args.log).read_text(encoding="utf-8"))
+        if found.consistent:
+            print("log: consistent with memory")
+            if found.unverified:
+                print(f"log: memory holds no evidence for or against its ending: {found.unverified[:80]!r}")
+        else:
+            code = 3
+            print(f"log: CONTRADICTED at token {found.token}\n  log says    {found.log_says!r} ({found.log_support} shards)"
+                  f"\n  memory says {found.memory_says!r} ({found.memory_support} shards)")
+    if args.influence:
+        try:
+            rows = influences(model, result.ids)
+        except ValueError as exc:
+            raise SystemExit(f"influence: {exc}")
+        print("influence on the reply (nats lost without the sentence):")
+        for row in rows:
+            print(f"  {row.support_lost:8.2f}  {row.sentence!r}\n            reply without it: {row.reply_without!r}")
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="memhalflife", description=__doc__)
     ap.add_argument("--version", action="version", version=__version__)
@@ -230,6 +272,14 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--controls-only", action="store_true", help="run only the control reps")
     q.add_argument("--dry-run", action="store_true", help="print the schedule and rendered commands")
     q.set_defaults(fn=cmd_lab_run)
+
+    p = sub.add_parser("ai-recover", help="recover an LLM chat from a process dump (see docs/AI_FORENSICS.md)")
+    p.add_argument("--image", required=True, help="process dump: ELF core or raw contiguous memory")
+    p.add_argument("--model", required=True, help="the exact GGUF file the process was running")
+    p.add_argument("--opening", default="<|im_start|>system\\n", help="text the chat template always starts with")
+    p.add_argument("--log", help="transcript to check against memory (exit code 3 if contradicted)")
+    p.add_argument("--influence", action="store_true", help="rank user sentences by effect on the reply (ChatML only)")
+    p.set_defaults(fn=cmd_ai_recover)
 
     args = ap.parse_args(argv)
     return args.fn(args)
