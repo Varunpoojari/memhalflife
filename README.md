@@ -28,7 +28,7 @@ acquisition latency to say **how much evidence you should expect to recover**.
 
 ```bash
 pip install -e ".[dev,yara]"
-pytest                                   # 54 tests
+pytest                                   # 83 tests
 
 memhalflife scenarios                    # list the 9 shipped scenarios
 memhalflife synth --out demo --reps 10   # SYNTHETIC dataset to exercise the pipeline
@@ -79,6 +79,20 @@ human runbook for the same purpose.
 
 Add your own by dropping a TOML file in `scenarios/` — see any shipped file for the format.
 
+## AI processes (experimental)
+
+An LLM leaves many redundant traces of every word it reads. `memhalflife ai-recover` rebuilds a
+conversation from a process dump after its text has been wiped, and checks a transcript against it:
+
+```bash
+pip install -e ".[ai]"
+memhalflife ai-recover --image chat.core --model model.gguf --log transcript.txt --influence
+```
+
+In lab tests on one small model it recovered every wiped conversation exactly, and 25 of 28 with 90%
+of memory pages overwritten, with no wrong tokens. Method, results and limits:
+[docs/AI_FORENSICS.md](docs/AI_FORENSICS.md).
+
 ## Layout
 
 ```
@@ -86,8 +100,8 @@ scenarios/   declarative technique definitions (artefacts, weights, regex condit
 profiles/    acquisition-latency profiles (placeholders until `latency fit` replaces them)
 lab/         orchestrator configs, harmless S01 stage payload, payload server, AWS IAM policies
 rules/yara/  8 detection rules, positive + benign-tested
-src/memhalflife/  extract · scoring · survival · sla · runner · report · lab · latency · cli
-docs/        LAB_SETUP · METHODOLOGY · CLOUD_ACQUISITION · ATTRIBUTION
+src/memhalflife/  extract · scoring · survival · sla · runner · report · lab · latency · aimem · cli
+docs/        LAB_SETUP · METHODOLOGY · CLOUD_ACQUISITION · AI_FORENSICS · ATTRIBUTION
 ```
 
 ## Safety and scope

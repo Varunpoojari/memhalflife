@@ -10,13 +10,14 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Varun Poojari" }]
-keywords = ["dfir", "memory-forensics", "volatility3", "living-off-the-land", "fileless", "mitre-attack", "cloud-forensics"]
+keywords = ["dfir", "memory-forensics", "volatility3", "living-off-the-land", "fileless", "mitre-attack", "cloud-forensics", "ai-security", "llm-forensics"]
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "numpy"]
 yara = ["yara-python"]
 lab = ["boto3"]
+ai = ["numpy", "gguf"]
 
 [project.scripts]
 memhalflife = "memhalflife.cli:main"
