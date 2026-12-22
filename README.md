@@ -28,7 +28,7 @@ acquisition latency to say **how much evidence you should expect to recover**.
 
 ```bash
 pip install -e ".[dev,yara]"
-pytest                                   # 83 tests
+pytest                                   # 86 tests
 
 memhalflife scenarios                    # list the 9 shipped scenarios
 memhalflife synth --out demo --reps 10   # SYNTHETIC dataset to exercise the pipeline
@@ -89,8 +89,8 @@ pip install -e ".[ai]"
 memhalflife ai-recover --image chat.core --model model.gguf --log transcript.txt --influence
 ```
 
-In lab tests on one small model it recovered every wiped conversation exactly, and 25 of 28 with 90%
-of memory pages overwritten, with no wrong tokens. Method, results and limits:
+In lab tests on two small models it recovered all 85 wiped conversations exactly. With 90% of memory
+pages overwritten it still recovered 57 of 61 in full, with no wrong tokens. Method, results and limits:
 [docs/AI_FORENSICS.md](docs/AI_FORENSICS.md).
 
 ## Layout

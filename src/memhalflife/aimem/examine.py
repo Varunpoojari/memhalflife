@@ -45,7 +45,7 @@ def check_log(rec: Recoverer, result: Recovery, transcript: str) -> LogCheck:
     support = 0
     claimed = model.longest_token(log[offset:])
     if claimed is not None:
-        support, _ = rec.votes(Replay(model).extend([*result.ids[:i], claimed]), i)
+        support, _ = rec.votes(Replay(model, [*result.ids[:i], claimed]), i)
     return LogCheck(False, i, log[offset:offset + 60].decode("utf-8", "replace"),
                     model.text(result.ids[i:i + 14]), support, result.findings[i].supports)
 
@@ -74,15 +74,13 @@ def _sentences(model: Model, ids: list[int], start: int, end: int) -> list[tuple
 
 def _score(model: Model, prompt: list[int], reply: list[int], length: int) -> tuple[float, str]:
     """Log-probability of `reply` after `prompt`, and what the model would say by itself."""
-    replay = Replay(model).extend(prompt)
-    after = replay.log_probs
-    total = 0.0
-    for token in reply:
-        total += float(replay.log_probs[token])
-        replay.push(token)
-    while len(replay.ids) > len(prompt):
+    replay = Replay(model, prompt)
+    after, own = replay.log_probs, []
+    later = replay.extend(reply)
+    total = float(sum(row[token] for row, token in zip([after, *later], reply, strict=False)))
+    for _ in reply:
         replay.pop()
-    replay.log_probs, own = after, []
+    replay.log_probs = after
     while len(own) < length:
         token = int(replay.log_probs.argmax())
         if model.vocab[token] == TURN_END:

@@ -166,12 +166,15 @@ class Replay:
     """Our own copy of the cache for a sequence of tokens, grown one token at a time."""
 
     model: Model
+    start: list[int] = ()
     ids: list[int] = field(default_factory=list)
     log_probs: np.ndarray | None = None
 
     def __post_init__(self):
         p = self.model.p
         self._cache = np.zeros((p.layers, 2, 64, p.shard), np.float32)
+        if len(self.start):
+            self.extend(self.start)
 
     def shards(self, layer: int, kind: int, end: int | None = None) -> np.ndarray:
         """Cached rows for `layer`; kind 0 is keys, 1 is values."""
@@ -191,10 +194,31 @@ class Replay:
         self.log_probs = m.log_probs(x)[0]
         return self
 
-    def extend(self, tokens) -> Replay:
-        for token in tokens:
-            self.push(token)
-        return self
+    def extend(self, tokens) -> np.ndarray:
+        """Append many known tokens in one pass. Returns the log-probabilities after each of them."""
+        m, p, tokens = self.model, self.model.p, [int(t) for t in tokens]
+        start, end = len(self.ids), len(self.ids) + len(tokens)
+        while end > self._cache.shape[2]:
+            self._cache = np.concatenate([self._cache, np.zeros_like(self._cache)], 2)
+        future = np.triu(np.ones((len(tokens), end), bool), start + 1)
+        x = m.embed[tokens]
+        for layer in range(p.layers):
+            n, k, v = m.raw_kv(layer, x)
+            self._cache[layer, 0, start:end], self._cache[layer, 1, start:end] = m.rotate(k, range(start, end)), v
+            keys, values = (self._cache[layer, kind, :end].reshape(end, p.kv_heads, p.head_dim) for kind in (0, 1))
+            q = m.rotate(n @ m.t[f"blk.{layer}.attn_q.weight"].T, range(start, end)).reshape(-1, p.heads, p.head_dim)
+            out = np.empty_like(q)
+            for h in range(p.heads):
+                g = h * p.kv_heads // p.heads
+                score = q[:, h] @ keys[:, g].T / np.float32(np.sqrt(p.head_dim))
+                score[future] = -np.inf
+                weight = np.exp(score - score.max(1, keepdims=True))
+                out[:, h] = weight / weight.sum(1, keepdims=True) @ values[:, g]
+            x = m.feed_forward(layer, x + out.reshape(len(x), -1) @ m.t[f"blk.{layer}.attn_output.weight"].T)
+        self.ids.extend(tokens)
+        found = m.log_probs(x)
+        self.log_probs = found[-1]
+        return found
 
     def pop(self) -> None:
         """Forget the last token. `log_probs` must be restored by the caller."""

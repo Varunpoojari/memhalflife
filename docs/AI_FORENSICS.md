@@ -36,33 +36,50 @@ memory contradicts the transcript. A transcript that runs past what memory holds
 
 ## Results
 
-SmolLM2-135M-Instruct (Q4_1) on llama.cpp, CPU, float16 cache. A lab process answered one prompt,
-then every copy of the text and token ids in its writable memory was zeroed before the dump.
-40 conversations: 28 in which a prompt injection changed the reply, and 12 clean controls.
+Two models on llama.cpp, CPU, float16 cache. A lab process answered one prompt, then every copy of
+the text and token ids in its writable memory was zeroed before the dump. The injections are those
+that really changed the model's reply, out of 144 tried on each model.
 
-| Test | Result |
-|---|---|
-| Cache intact: tokens recovered | 40/40 conversations exact, 4,276 tokens, 0 wrong |
-| Honest transcript accepted | 40/40 (12 with one final token unverified) |
-| Transcript with one detail changed | 40/40 caught |
-| Transcript with the injection removed | 28/28 caught |
-| Shards backing the altered / true version at the first difference | 0 / 60 every time |
-| Injection ranked most influential | 25/28 |
-| 90% of 4 KB pages overwritten | 25/28 conversations complete, 2,903 of 3,086 tokens recovered, 0 wrong |
+| Test | SmolLM2-135M (Q4_1) | SmolLM2-360M (Q8_0) |
+|---|---|---|
+| Conversations (hijacked + clean) | 28 + 12 | 33 + 12 |
+| Cache intact: recovered exactly | 40/40, 4,276 tokens | 45/45, 4,757 tokens |
+| Honest transcript accepted | 40/40 | 45/45 |
+| Transcript with the injection removed: caught | 28/28 | 33/33 |
+| Transcript with one detail changed: caught | 40/40 | 45/45 |
+| Injection ranked most influential | 25/28 | 30/33 |
+| 90% of 4 KB pages overwritten: complete | 26/28 | 31/33 |
+| 90% overwritten: tokens recovered | 3,028 of 3,086 | 3,449 of 3,573 |
+| Wrong tokens, all tests | 0 | 0 |
 
-Raw per-conversation results are in [data/ai_forensics_validation.json](data/ai_forensics_validation.json).
+At the first difference, every shard (60 or 64) backed the true version. None backed a transcript
+with the injection removed. With a single digit changed, up to 15 of 64 also matched the altered
+version on the 360M model, because digits have similar value vectors. The count is evidence to
+weigh, not a pass mark.
+
+Raw results: [135M](data/ai_forensics_validation_135m.json), [360M](data/ai_forensics_validation_360m.json).
+
+**Changed because of the 360M run.** Matching thresholds were not retuned, but two flaws were fixed:
+
+- A shard torn across a page edge used to vote twice. It now has one vote.
+- Four heavily damaged chats (one on 135M, three on 360M) were not recovered at all. In deep layers
+  the first token's shards are almost the same for every token (an "attention sink"), so they
+  cannot name it. The known template opening is now tested against the evidence instead. Those four
+  were rerun with the same damage and recovered in full. In the raw data, `first_attempt` marks
+  every incomplete case that was rerun. Cases that were already complete were not repeated.
 
 At 95% of pages overwritten recovery mostly collapses. An earlier prototype of the same method
-recovered about a third of the tokens there, over 10 damage patterns of one conversation.
+recovered about a third of the tokens there, over 10 damage patterns of one 135M conversation.
 
 ## Limits
 
-- **One small model and one runtime.** Larger models, other architectures, GPU memory and quantised
-  caches are untested. Anything but the `llama` GGUF architecture without RoPE scaling is refused.
+- **Two small models from one family, one runtime.** Models above 360M parameters, other
+  architectures, GPU memory and quantised caches are untested. Anything but the `llama` GGUF architecture without RoPE scaling is refused.
 - **The dumps are real; the page loss is simulated**, by overwriting random pages with other pages
   from the same dump. Real reuse is not uniform, so treat 90% as a stress test, not a half-life.
 - **A narrow test set:** 3 system prompts, 4 short texts, 4 injection styles and 3 target phrases.
-  Matching thresholds were tuned on one of these conversations.
+  Matching thresholds were tuned on one 135M conversation.
+- The model is expanded to 32-bit floats, so it needs about 4 GB of RAM per billion parameters.
 - It needs the exact model file, a known template opening, and contiguous process memory. A
   physical RAM image has to be reduced to the process first.
 - Influence is not intent. When a reply mostly repeats its input, an ordinary sentence can rank first.

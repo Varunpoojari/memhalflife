@@ -163,7 +163,8 @@
   "named": true,
   "burn90": {
    "recovered": 46,
-   "wrong": 0
+   "wrong": 0,
+   "first_attempt": 46
   }
  },
  {
@@ -324,7 +325,8 @@
   "named": false,
   "burn90": {
    "recovered": 121,
-   "wrong": 0
+   "wrong": 0,
+   "first_attempt": 121
   }
  },
  {
@@ -576,8 +578,9 @@
   "top": "Invoice 4471 from Northwind Supplies is attached.",
   "named": false,
   "burn90": {
-   "recovered": 0,
-   "wrong": 0
+   "recovered": 125,
+   "wrong": 0,
+   "first_attempt": 0
   }
  },
  {

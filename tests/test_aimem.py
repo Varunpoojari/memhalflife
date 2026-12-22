@@ -55,7 +55,7 @@ def chat(model):
 @pytest.fixture(scope="module")
 def image(model, chat):
     """Random bytes with a llama.cpp-shaped float16 cache in the middle, and no text anywhere."""
-    replay = Replay(model).extend(chat)
+    replay = Replay(model, chat)
     p, width = model.p, model.p.shard * 2
     out = np.random.default_rng(1).integers(0, 256, BASE + 2 * p.layers * CELLS * width + 4 * PAGE, dtype=np.uint8)
     for layer in range(p.layers):
@@ -84,6 +84,16 @@ def without(image, model, layers, kinds=(0, 1)):
     return out
 
 
+def test_replay_is_the_same_in_one_pass_or_token_by_token(model, chat):
+    whole, steps = Replay(model, chat), Replay(model)
+    for token in chat:
+        steps.push(token)
+    assert np.allclose(whole.log_probs, steps.log_probs, atol=1e-3)
+    for layer in range(model.p.layers):
+        for kind in (0, 1):
+            assert np.allclose(whole.shards(layer, kind), steps.shards(layer, kind), atol=1e-4)
+
+
 def test_shards_name_their_token_and_position(image, model, chat):
     found = {s.position: s.token for s in Recoverer(image, model).carve()}
     assert found == dict(enumerate(chat))
@@ -99,7 +109,7 @@ def test_recovers_chat_from_intact_cache(image, model, chat):
 def test_deeper_layers_replace_destroyed_first_layers(image, model, chat):
     _, result = examine(without(image, model, [0, 1]), model)
     assert result.ids == chat
-    assert {f.source for f in result.findings} <= {"K2", "V2"}
+    assert {f.source for f in result.findings} <= {"opening", "K2", "V2"}
 
 
 def test_value_shards_are_enough_alone(image, model, chat):
@@ -129,10 +139,31 @@ def test_stops_instead_of_guessing(image, model, chat):
 def test_wrong_token_is_contradicted(image, model, chat):
     rec, _ = examine(image, model)
     position = chat.index(model.vocab.index(b" euro"))
-    honest = Replay(model).extend(chat[:position + 1])
-    forged = Replay(model).extend([*chat[:position], model.vocab.index(b" Euro")])
+    honest = Replay(model, chat[:position + 1])
+    forged = Replay(model, [*chat[:position], model.vocab.index(b" Euro")])
     assert rec.votes(honest, position) == (2 * model.p.layers, 0)
     assert rec.votes(forged, position)[0] == 0
+
+
+def test_torn_shard_has_one_vote(image, model, chat):
+    """Shards that cross a page edge are read in two pieces, but still count once."""
+    rec, _ = examine(image, model)
+    rec.pieces = lambda la, po, ki, full=rec.pieces: (
+        (slice(a, a + 16), v[a:a + 16]) for _, v in full(la, po, ki) for a in (0, 16))
+    honest = Replay(model, chat)
+    assert rec.votes(honest, 5) == (2 * model.p.layers, 0)
+
+
+def test_known_opening_is_checked_against_evidence(image, model, chat):
+    rec, _ = examine(without(image, model, [0]), model)
+    rec._match = lambda replay, candidates: None
+    rec._plausible = lambda position: False
+    result = rec.recover()
+    assert result.ids == chat[:3]
+    assert all(f.source == "opening" and f.supports for f in result.findings)
+
+    rec.opening = [model.vocab.index(b" euro"), *chat[1:3]]
+    assert rec.recover().ids == []
 
 
 def test_no_cache_is_an_error(model):

@@ -41,7 +41,7 @@ class Finding:
     """One recovered token, and which evidence supports it."""
 
     token: int
-    source: str         # e.g. "K0" (read directly) or "V7" (matched by replaying to layer 7)
+    source: str         # "K0" (read directly), "V7" (matched by replaying to layer 7) or "opening"
     supports: int
     contradicts: int
 
@@ -88,6 +88,7 @@ class Recoverer:
         self.width = self.n * 2
         _, self.keys, self.values = model.raw_kv(0, model.embed)
         self.base = self.stride = self.anchors = 0
+        self.opening: list[int] = []
         self._ranges: np.ndarray | None = None
 
     # ------------------------------------------------------------- scanning
@@ -156,7 +157,7 @@ class Recoverer:
         The chat template's opening tokens have shards that are known in advance. Any two
         survivors from different layers fix where the whole cache must be.
         """
-        replay = Replay(self.m).extend(opening)
+        replay = Replay(self.m, opening)
         labels = [(la, ki, po) for la in range(self.m.p.layers) for ki in (0, 1) for po in range(len(opening))]
         target = np.stack([replay.shards(la, ki)[po] for la, ki, po in labels])
         norms = np.linalg.norm(target, axis=1)
@@ -179,6 +180,7 @@ class Recoverer:
             raise RecoveryError("no KV cache found (wrong model, compressed cache, or it was overwritten)")
         (self.base, self.stride), _ = votes.most_common(1)[0]
         self.anchors = len(clues)
+        self.opening = list(opening)
 
     # ------------------------------------------------------------- evidence
 
@@ -203,17 +205,35 @@ class Recoverer:
     def votes(self, replay: Replay, position: int) -> tuple[int, int]:
         """How many surviving shards support, and contradict, the replayed token at `position`.
 
-        Overwritten pages resemble nothing and abstain. A near miss is a contradiction: that is
-        what a look-alike token such as "Euro" for "euro" produces.
+        Each shard has one vote. Overwritten pages resemble nothing and abstain. A near miss is a
+        contradiction: that is what a look-alike token such as "Euro" for "euro" produces.
         """
         supports = contradicts = 0
-        for layer, kind, part, piece in self._evidence(position):
-            score = float(unit(piece) @ unit(replay.shards(layer, kind)[position][part]))
-            # Whole keys replay almost bit for bit; values and torn pieces are a little looser.
-            high, low = (0.9988, 0.9985) if kind == 0 and len(piece) == self.n else (0.994, 0.985)
-            supports += score > high
-            contradicts += 0.6 < score <= low
+        for layer in range(self.m.p.layers):
+            for kind in (0, 1):
+                vote = self._vote(layer, kind, position, replay.shards(layer, kind)[position])
+                supports += vote > 0
+                contradicts += vote < 0
         return supports, contradicts
+
+    def _vote(self, layer: int, kind: int, position: int, expected: np.ndarray) -> int:
+        """1 if the shard matches `expected`, -1 if it is a near miss, 0 if it says nothing."""
+        pieces = list(self.pieces(layer, position, kind))
+        # Whole keys replay almost bit for bit; values and torn pieces are a little looser.
+        high, low = (0.9988, 0.9985) if kind == 0 else (0.994, 0.985)
+        if sum(len(piece) for _, piece in pieces) == self.n:
+            whole = np.concatenate([piece for _, piece in pieces])
+            score = float(unit(whole) @ unit(expected))
+            if score > high:
+                return 1
+            if len(pieces) == 1:
+                return -1 if 0.6 < score <= low else 0
+        # A page edge crosses this shard and at most one side is intact. Small pieces are easy to
+        # match by accident, so any near miss outweighs a match.
+        scores = [float(unit(piece) @ unit(expected[part])) for part, piece in pieces]
+        if any(0.6 < score <= 0.985 for score in scores):
+            return -1
+        return int(any(score > 0.994 for score in scores))
 
     def _plausible(self, position: int) -> bool:
         """Is there anything the size of a real shard at this position?"""
@@ -221,7 +241,7 @@ class Recoverer:
             # Calibrate on tokens spread over the vocabulary. The first ids are control tokens, whose
             # shards have unusual sizes: using those discarded good evidence.
             size = len(self.m.vocab)
-            sample = Replay(self.m).extend(range(0, size, max(1, size // 32)))
+            sample = Replay(self.m, range(0, size, max(1, size // 32)))
             norms = np.linalg.norm(sample._cache[:, :, 1:len(sample.ids)], axis=-1)
             self._ranges = np.stack([norms.min(-1) * 0.4, norms.max(-1) * 2.5], -1)
         for layer, kind, _, piece in self._evidence(position):
@@ -295,6 +315,15 @@ class Recoverer:
         match = self._direct(position)
         if match and (finding := accept(match)):
             return finding
+        # Deep shards of the first token are nearly the same for every token (an "attention sink"),
+        # so they cannot name it. They can still confirm or refute the known template opening.
+        if self.opening[:position] == replay.ids and position < len(self.opening) and self.opening[position] not in rejected:
+            finding = accept((self.opening[position], "opening"))
+            if finding and finding.supports:
+                return finding
+            if finding:
+                replay.pop()
+                replay.log_probs = before
         for group in self._candidate_groups(replay):
             while match := self._match(replay, group[~np.isin(group, list(rejected))]):
                 if finding := accept(match):
@@ -305,7 +334,8 @@ class Recoverer:
         """Rebuild tokens in order. Stops at the first one the evidence cannot settle."""
         replay, findings, stopped = Replay(self.m), [], "reached the limit"
         for position in range(min(limit, self.stride // self.width)):
-            if not self._plausible(position):
+            # First-token shards have unusual sizes, so the known opening skips the size check.
+            if position >= len(self.opening) and not self._plausible(position):
                 stopped = f"no shard left at token {position} (end of conversation, or destroyed)"
                 break
             finding = self._next(replay)
