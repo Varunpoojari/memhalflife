@@ -91,10 +91,21 @@ recovered about a third of the tokens there, over 10 damage patterns of one 135M
 
 ## Related work
 
-- [Shadow in the Cache](https://arxiv.org/abs/2508.09442) shows that intact KV caches can be inverted to prompts.
-- [ORISA](https://cyfi.ece.gatech.edu/publications/xu2026recovering.pdf) recovers local LLM chats from
-  memory images using the runtime's own structures and token buffer.
+The building blocks here are known. Last searched: December 2026.
 
-What this adds is using the layers as redundant copies to survive heavy page loss, and testing a
-transcript against the result. No earlier work doing this was found in a brief search, which is
-not a systematic review.
+| Work | What it shows | Relation |
+|---|---|---|
+| [Thomas et al., 2025](https://arxiv.org/abs/2505.18332) | Prompts can be decoded token by token by matching a model's hidden states against candidates run on the recovered prefix | Same principle as the replay step |
+| [Shadow in the Cache](https://arxiv.org/abs/2508.09442) (NDSS 2026) | Intact KV caches can be turned back into prompts | Same leak, seen as a privacy attack |
+| [ORISA](https://cyfi.ece.gatech.edu/publications/xu2026recovering.pdf) (IEEE S&P 2026) | Deleted local LLM chats can be recovered from memory images, using batch tokens and KV caches | Closest forensic work |
+| [Sigreturn Labs](https://sigreturn.com/blog/recovering-llm-prompts-from-vram/) (Nov 2026) | Prompts can be read from a KV cache in GPU memory with first-layer values, including a quantised cache | Covers GPU and quantised caches, which this does not |
+| [When Shuffling Fails](https://arxiv.org/abs/2611.24276) | First-layer values can be recovered from obfuscated caches | Privacy attack on a defence |
+| [RAMnesia](https://github.com/0xM44k/ramnesia) | Readable AI artefacts can be carved from memory dumps | Needs text to survive |
+
+What this adds, as far as that search found:
+
+- using every layer as a redundant copy, so recovery survives most pages being overwritten;
+- identifying a stray first-layer key by its rotation-invariant lengths, without locating the cache first;
+- checking a transcript against surviving shards, and reporting how many back each version.
+
+This was a targeted search, not a systematic review.
